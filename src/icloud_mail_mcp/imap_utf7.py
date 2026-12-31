@@ -38,7 +38,7 @@ def decode(name: str) -> str:
             end = name.find("-", index + 1)
             if end == -1:
                 raise ValueError("unterminated shift sequence")
-            encoded = name[index + 1:end]
+            encoded = name[index + 1 : end]
             if not encoded:
                 parts.append("&")
             else:

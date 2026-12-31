@@ -18,8 +18,7 @@ def test_entities() -> None:
 
 def test_script_style_head_dropped() -> None:
     html = (
-        "<html><head><title>T</title><style>p{}</style></head>"
-        "<body><script>alert(1)</script><p>Текст</p></body></html>"
+        "<html><head><title>T</title><style>p{}</style></head><body><script>alert(1)</script><p>Текст</p></body></html>"
     )
     assert html_to_text(html) == "Текст"
 

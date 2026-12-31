@@ -5,9 +5,33 @@ from html.parser import HTMLParser as _HTMLParser
 
 _SKIP_TAGS = {"script", "style", "head", "title", "noscript", "template", "svg"}
 _BLOCK_TAGS = {
-    "p", "div", "section", "article", "header", "footer", "main", "aside", "nav", "blockquote",
-    "pre", "table", "tr", "ul", "ol", "dl", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "form",
-    "fieldset", "address", "center",
+    "p",
+    "div",
+    "section",
+    "article",
+    "header",
+    "footer",
+    "main",
+    "aside",
+    "nav",
+    "blockquote",
+    "pre",
+    "table",
+    "tr",
+    "ul",
+    "ol",
+    "dl",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+    "form",
+    "fieldset",
+    "address",
+    "center",
 }
 _LINK_PREFIXES = ("http://", "https://", "mailto:")
 _WHITESPACE = _re.compile(r"\s+")

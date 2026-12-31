@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "icloud-mail-mcp"
+version = "0.1.0"
+description = "MCP-сервер для чтения личной почты iCloud (только чтение и черновики)"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp==2.4.1",
+    "uvicorn==0.58.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest", "httpx"]
+
+[project.scripts]
+icloud-mail-mcp = "icloud_mail_mcp.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+filterwarnings = ["error::DeprecationWarning:icloud_mail_mcp.*"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "RUF"]
+# S110: пустой except там, где ошибка ожидаема (закрытие соединения, разбор чужого заголовка).
+# BLE001 в html_text: парсер HTML на чужой разметке не должен ронять чтение письма.
+ignore = ["S110", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S311", "BLE001"]
+"src/icloud_mail_mcp/html_text.py" = ["BLE001"]
