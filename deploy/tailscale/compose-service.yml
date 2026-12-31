@@ -1,0 +1,18 @@
+# Фрагмент для /srv/projects/ts-proxies/docker-compose.yml (вариант А, Tailscale Funnel).
+# Не применён: добавляется только после согласия владельца.
+  ts-icloud-mail:
+    image: tailscale/tailscale:stable
+    container_name: ts-icloud-mail
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_HOSTNAME: icloud-mail
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+      # Свободный UDP-порт: сетевое пространство хоста общее с остальными сайдкарами.
+      TS_TAILSCALED_EXTRA_ARGS: --port=41648
+    volumes:
+      - ./state-icloud-mail:/var/lib/tailscale
+      - ./serve-icloud-mail.json:/config/serve.json:ro

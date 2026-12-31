@@ -1,0 +1,61 @@
+# Служба MCP-сервера почты iCloud. Ставится install.sh в /etc/systemd/system.
+[Unit]
+Description=MCP-сервер почты iCloud (только чтение и черновики)
+Documentation=file:///opt/icloud-mail-mcp/app/docs/SETUP.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+# Отдельный временный пользователь без входа в систему, не dev и не root.
+DynamicUser=yes
+User=icloud-mail-mcp
+EnvironmentFile=/etc/icloud-mail-mcp/config.env
+# Секреты лежат у root (0600) и передаются только этой службе. В окружение не попадают.
+LoadCredential=imap-password:/etc/icloud-mail-mcp/credentials/imap-password
+LoadCredential=oauth-client-secret:/etc/icloud-mail-mcp/credentials/oauth-client-secret
+LoadCredential=owner-passphrase-hash:/etc/icloud-mail-mcp/credentials/owner-passphrase-hash
+StateDirectory=icloud-mail-mcp
+StateDirectoryMode=0700
+ExecStart=/opt/icloud-mail-mcp/venv/bin/python -m icloud_mail_mcp.cli serve
+Restart=on-failure
+RestartSec=5
+
+# Сеть: входящие только с loopback (их приносит прокси tailscale), исходящие — только
+# в сеть Apple 17.0.0.0/8 (imap.mail.me.com) и к локальному DNS 127.0.0.53.
+IPAddressDeny=any
+IPAddressAllow=localhost
+IPAddressAllow=17.0.0.0/8
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# Песочница.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+MemoryMax=512M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target
