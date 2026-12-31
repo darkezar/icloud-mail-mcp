@@ -1,5 +1,5 @@
-# Фрагмент для /srv/projects/ts-proxies/docker-compose.yml (вариант А, Tailscale Funnel).
-# Не применён: добавляется только после согласия владельца.
+# Фрагмент docker-compose.yml для сайдкара Tailscale с Funnel (пример).
+# Порт UDP (--port) должен быть свободен, если на хосте уже работает tailscaled или другие сайдкары.
   ts-icloud-mail:
     image: tailscale/tailscale:stable
     container_name: ts-icloud-mail

@@ -7,7 +7,7 @@
 
 1. Откройте https://account.apple.com и войдите (нужна двухфакторная защита Apple ID).
 2. «Вход и безопасность» → «Пароли приложений» → «+».
-3. Название, например `srv1 mail MCP` → «Создать». Apple покажет пароль вида
+3. Название, например `mail MCP` → «Создать». Apple покажет пароль вида
    `abcd-efgh-ijkl-mnop` один раз. Не закрывайте окно до шага 3.
 
 Пароль приложения даёт полный доступ к почте по IMAP и SMTP. Запрет отправки и удаления
@@ -16,7 +16,8 @@
 ## 2. Установка службы
 
 ```bash
-cd /srv/projects/repos/icloud-mail-mcp
+git clone https://github.com/darkezar/icloud-mail-mcp.git
+cd icloud-mail-mcp
 sudo ./deploy/install.sh
 ```
 
@@ -32,7 +33,7 @@ sudo /opt/icloud-mail-mcp/app/deploy/set-secrets.sh
 ```
 
 Скрипты секретов и отзыва запускаются из `/opt` — это копия, принадлежащая root. Рабочее дерево
-в `/srv/projects` доступно на запись пользователю dev. По очереди:
+может быть доступно на запись обычному пользователю. По очереди:
 
 - **пароль приложения** — вставьте его из шага 1, ввод не отображается;
 - **OAuth Client Secret** — скрипт сгенерирует и покажет его, скопируйте для шага 5;
@@ -52,10 +53,11 @@ sudo journalctl -u icloud-mail-mcp -n 20   # ждём «вход в iCloud пр�
 Делается после решения владельца (варианты — в отчёте и в `docs/SECURITY.md`). Для варианта
 с Tailscale Funnel:
 
-1. В админке Tailscale (Access controls) у узлов должен быть атрибут `funnel` (у srv1 он уже есть).
-2. Добавить сервис из `deploy/tailscale/compose-service.yml` в `/srv/projects/ts-proxies/docker-compose.yml`,
-   скопировать `deploy/tailscale/serve-icloud-mail.json` в `/srv/projects/ts-proxies/`.
-3. `cd /srv/projects/ts-proxies && docker compose up -d ts-icloud-mail`.
+1. В админке Tailscale (Access controls) у узлов должен быть атрибут `funnel` (по умолчанию он есть у участников тайнета).
+2. Положить в отдельный каталог (например, `~/ts-proxies`) `docker-compose.yml` с сервисом из
+   `deploy/tailscale/compose-service.yml` и рядом `deploy/tailscale/serve-icloud-mail.json`.
+   Ключ авторизации Tailscale (Reusable, Pre-approved) — в `.env` как `TS_AUTHKEY`.
+3. `cd ~/ts-proxies && docker compose up -d ts-icloud-mail`.
 4. Снаружи (телефон без Tailscale): `https://icloud-mail.<тайнет>.ts.net/healthz` → `ok`, а
    `/mcp` → 401.
 
@@ -79,7 +81,7 @@ sudo journalctl -u icloud-mail-mcp -n 20   # ждём «вход в iCloud пр�
 | Отключить коннектор у Claude | claude.ai → Коннекторы → коннектор → «Отключить» или «Удалить» | Claude перестаёт вызывать сервер |
 | Отозвать все токены | `sudo /opt/icloud-mail-mcp/app/deploy/revoke.sh` | Выданные токены перестают действовать сразу |
 | Плюс сменить секрет клиента | `sudo /opt/icloud-mail-mcp/app/deploy/revoke.sh --rotate` | Старые данные клиента больше не войдут |
-| Закрыть публичный адрес | `cd /srv/projects/ts-proxies && docker compose stop ts-icloud-mail` | Адрес недоступен из интернета |
+| Закрыть публичный адрес | `docker compose stop ts-icloud-mail` в каталоге сайдкара | Адрес недоступен из интернета |
 | Остановить службу | `sudo systemctl disable --now icloud-mail-mcp` | Сервер не работает |
 | Полностью закрыть доступ к почте | account.apple.com → «Пароли приложений» → удалить пароль | Пароль перестаёт работать у Apple, даже если его украли с сервера |
 
@@ -89,12 +91,12 @@ sudo journalctl -u icloud-mail-mcp -n 20   # ждём «вход в iCloud пр�
 ## Обновление
 
 ```bash
-cd /srv/projects/repos/icloud-mail-mcp && git pull && sudo ./deploy/install.sh
+cd icloud-mail-mcp && git pull && sudo ./deploy/install.sh
 ```
 
 ## Тесты
 
-У пользователя dev нет pip, поэтому тесты идут в контейнере, без сети и без настоящей почты:
+Тесты идут в контейнере, без сети и без настоящей почты:
 
 ```bash
 docker build -t icloud-mail-mcp-test -f tests/Dockerfile .
