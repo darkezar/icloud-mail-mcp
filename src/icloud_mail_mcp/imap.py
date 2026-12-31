@@ -484,7 +484,8 @@ class MailClient:
             raise MailError(f"нет связи с почтовым сервером iCloud ({type(exc).__name__})") from None
         try:
             typ, _ = conn.login(self._cfg.icloud_user, password.reveal())
-        except (OSError, imaplib.IMAP4.error):
+        except (OSError, imaplib.IMAP4.error, UnicodeError):
+            # UnicodeError: в пароле не-ASCII символ. Текст исключения не выводим — в нём символ пароля.
             typ = "NO"
         if typ != "OK":
             try:

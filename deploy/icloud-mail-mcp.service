@@ -17,7 +17,7 @@ LoadCredential=oauth-client-secret:/etc/icloud-mail-mcp/credentials/oauth-client
 LoadCredential=owner-passphrase-hash:/etc/icloud-mail-mcp/credentials/owner-passphrase-hash
 StateDirectory=icloud-mail-mcp
 StateDirectoryMode=0700
-ExecStart=/opt/icloud-mail-mcp/venv/bin/python -m icloud_mail_mcp.cli serve
+ExecStart=/opt/icloud-mail-mcp/venv/bin/python -I -m icloud_mail_mcp.cli serve
 Restart=on-failure
 RestartSec=5
 
@@ -55,6 +55,7 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 UMask=0077
 MemoryMax=512M
+MemorySwapMax=0
 TasksMax=64
 
 [Install]

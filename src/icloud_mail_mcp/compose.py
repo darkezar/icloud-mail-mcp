@@ -42,11 +42,17 @@ def normalize_addresses(field: str, values: list[str] | None) -> list[str]:
     result: list[str] = []
     for raw in values or []:
         _no_newlines(field, raw)
-        for name, addr in email.utils.getaddresses([raw]):
-            if not addr:
-                continue
+        if not raw.strip():
+            continue
+        parsed = [(n, a) for n, a in email.utils.getaddresses([raw]) if a]
+        if not parsed:
+            raise ComposeError(f"в поле «{field}» не удалось разобрать адрес")
+        for name, addr in parsed:
             if not _ADDR_RE.match(addr):
-                raise ComposeError(f"в поле «{field}» неверный адрес: {addr!r}")
+                # Сам адрес в текст ошибки не кладём: он может прийти из чужого письма.
+                raise ComposeError(f"в поле «{field}» неверный адрес")
+            if any(c in name for c in "\r\n\x00"):
+                raise ComposeError(f"в поле «{field}» не должно быть переводов строк")
             result.append(email.utils.formataddr((name, addr)) if name else addr)
     if len(result) > MAX_RECIPIENTS:
         raise ComposeError(f"в поле «{field}» больше {MAX_RECIPIENTS} адресов")
@@ -78,6 +84,23 @@ def build_message(
     if "\x00" in body:
         raise ComposeError("в тексте письма нулевой байт")
 
+    try:
+        return _assemble(sender, to_list, cc_list, bcc_list, subject, body, reply)
+    except ComposeError:
+        raise
+    except ValueError:
+        raise ComposeError("неверное значение одного из полей письма") from None
+
+
+def _assemble(
+    sender: str,
+    to_list: list[str],
+    cc_list: list[str],
+    bcc_list: list[str],
+    subject: str,
+    body: str,
+    reply: ReplyContext | None,
+) -> EmailMessage:
     msg = EmailMessage(policy=email.policy.SMTP)
     msg["From"] = sender
     if to_list:

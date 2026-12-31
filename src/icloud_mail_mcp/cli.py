@@ -42,6 +42,7 @@ def _serve() -> int:
         access_log=False,
         proxy_headers=False,
         server_header=False,
+        limit_concurrency=64,
         log_level="info",
     )
     return 0

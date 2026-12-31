@@ -104,9 +104,21 @@ class _TextExtractor(_HTMLParser):
             self._append("\n")
         if tag == "a" and self._links:
             start, href = self._links.pop()
-            if href.startswith(_LINK_PREFIXES) and href != "".join(self._parts[start:]).strip():
+            if href.startswith(_LINK_PREFIXES) and not self._anchor_equals(start, href):
                 self.handle_data(" ")
                 self._append(f"({href})")
+
+    def _anchor_equals(self, start: int, href: str) -> bool:
+        """Совпадает ли текст ссылки с адресом. Читает не больше len(href)+64 символов."""
+        budget = len(href) + 64
+        chunks: list[str] = []
+        for i in range(start, len(self._parts)):
+            part = self._parts[i]
+            chunks.append(part)
+            budget -= len(part)
+            if budget < 0:
+                return False
+        return "".join(chunks).strip() == href
 
     def get_text(self) -> str:
         lines = "".join(self._parts).split("\n")

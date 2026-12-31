@@ -10,10 +10,11 @@ umask 022
 
 [[ $EUID -eq 0 ]] || { echo "Запустите от root: sudo $0" >&2; exit 1; }
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
+cd / # не тянуть модули из текущего каталога в процессы root
 APP=/opt/icloud-mail-mcp
 ETC=/etc/icloud-mail-mcp
 
-if ! python3 -c 'import ensurepip' 2>/dev/null; then
+if ! python3 -I -c 'import ensurepip' 2>/dev/null; then
   echo "== Ставлю python3.12-venv (нужен для виртуального окружения)"
   apt-get install -y python3.12-venv
 fi
@@ -31,9 +32,9 @@ if [[ ! -x "$APP/venv/bin/python" ]]; then
   python3 -m venv "$APP/venv"
 fi
 "$APP/venv/bin/pip" install --quiet --require-hashes --no-deps -r "$APP/app/requirements.lock"
-SITE="$("$APP/venv/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+SITE="$("$APP/venv/bin/python" -I -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
 echo "$APP/app/src" > "$SITE/icloud_mail_mcp.pth"
-"$APP/venv/bin/python" -c 'import icloud_mail_mcp.app' # проверка импорта
+"$APP/venv/bin/python" -I -c 'import icloud_mail_mcp.app' # проверка импорта
 
 echo "== Настройки: $ETC"
 install -d -m 0755 -o root -g root "$ETC"
@@ -41,7 +42,7 @@ install -d -m 0700 -o root -g root "$ETC/credentials"
 if [[ ! -f "$ETC/config.env" ]]; then
   read -rp "Адрес почты iCloud (Apple ID): " ICLOUD_USER
   read -rp "Публичный адрес коннектора (https://имя.tailXXXX.ts.net): " PUBLIC_URL
-  CLIENT_ID="claude-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+  CLIENT_ID="claude-$(python3 -I -c 'import secrets; print(secrets.token_hex(8))')"
   cat > "$ETC/config.env" <<CONF
 ICLOUD_MAIL_USER=$ICLOUD_USER
 ICLOUD_MAIL_PUBLIC_URL=${PUBLIC_URL%/}
@@ -62,7 +63,7 @@ for f in imap-password oauth-client-secret owner-passphrase-hash; do
   [[ -s "$ETC/credentials/$f" ]] || { echo "   нет секрета $f"; missing=1; }
 done
 if [[ $missing -eq 1 ]]; then
-  echo "Задайте секреты: sudo $REPO/deploy/set-secrets.sh — служба запустится после этого."
+  echo "Задайте секреты: sudo $APP/app/deploy/set-secrets.sh — служба запустится после этого."
   exit 0
 fi
 systemctl enable icloud-mail-mcp.service

@@ -10,7 +10,7 @@ STATE=/var/lib/private/icloud-mail-mcp
 [[ -d $STATE ]] || STATE=/var/lib/icloud-mail-mcp
 # Служба держит состояние в памяти: сначала остановить, иначе она перезапишет файл.
 systemctl stop icloud-mail-mcp.service
-/opt/icloud-mail-mcp/venv/bin/python -m icloud_mail_mcp.cli revoke-all --state-dir "$STATE"
+/opt/icloud-mail-mcp/venv/bin/python -I -m icloud_mail_mcp.cli revoke-all --state-dir "$STATE"
 # Файл переписан от root: вернуть владельца каталога службы, иначе служба его не прочитает.
 chown --reference="$STATE" "$STATE/state.json"
 if [[ ${1:-} == --rotate ]]; then

@@ -227,20 +227,6 @@ def test_token_requires_secret_and_pkce(client: TestClient) -> None:
 def test_full_flow_and_tools(client: TestClient, fake: FakeImapServer) -> None:
     tokens = get_tokens(client)
     assert tokens["token_type"] == "Bearer" and tokens["refresh_token"] and tokens["expires_in"] == 3600
-    # код одноразовый
-    r = client.post(
-        "/token",
-        data={
-            "grant_type": "authorization_code",
-            "code": tokens["_code"],
-            "redirect_uri": CALLBACK,
-            "code_verifier": tokens["_verifier"],
-            "client_id": CLIENT_ID,
-            "client_secret": CLIENT_SECRET,
-        },
-    )
-    assert r.status_code == 400
-
     token = tokens["access_token"]
     session = mcp_session(client, token)
     status, payload, _ = rpc(client, token, "tools/list", rid=2, session=session)
@@ -306,3 +292,111 @@ def test_tokens_not_stored_in_plaintext(client: TestClient, cfg: Config) -> None
     state = (cfg.state_dir / "state.json").read_text()
     assert tokens["access_token"] not in state and tokens["refresh_token"] not in state
     assert oct((cfg.state_dir / "state.json").stat().st_mode & 0o777) == "0o600"
+
+
+# ---- находки ревью ----
+
+
+def _pending_req(client: TestClient) -> str:
+    _, challenge = pkce()
+    loc = urlsplit(authorize(client, challenge).headers["location"])
+    return parse_qs(loc.query)["req"][0]
+
+
+def test_parallel_wrong_passphrases_hit_lockout(cfg: Config) -> None:
+    import asyncio
+
+    import httpx
+
+    app = build_app(cfg)
+
+    async def run() -> list[int]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url=PUBLIC_URL) as ac:
+            r = await ac.get(
+                "/authorize",
+                params={
+                    "client_id": CLIENT_ID,
+                    "redirect_uri": CALLBACK,
+                    "response_type": "code",
+                    "code_challenge": pkce()[1],
+                    "code_challenge_method": "S256",
+                    "state": "s",
+                    "scope": "mail",
+                },
+            )
+            req = parse_qs(urlsplit(r.headers["location"]).query)["req"][0]
+            wrong = [
+                ac.post("/login", data={"req": req, "passphrase": f"wrong guess {i}", "action": "allow"})
+                for i in range(20)
+            ]
+            responses = await asyncio.gather(*wrong)
+            right = await ac.post("/login", data={"req": req, "passphrase": PASSPHRASE, "action": "allow"})
+            return [x.status_code for x in responses] + [right.status_code]
+
+    codes = asyncio.run(run())
+    assert codes[:20].count(401) == 5, codes
+    assert codes[:20].count(429) == 15, codes
+    assert codes[20] == 429  # верная фраза во время блокировки не проходит
+
+
+def test_double_allow_does_not_crash(client: TestClient) -> None:
+    req = _pending_req(client)
+    first = client.post("/login", data={"req": req, "passphrase": PASSPHRASE, "action": "allow"})
+    second = client.post("/login", data={"req": req, "passphrase": PASSPHRASE, "action": "allow"})
+    assert first.status_code == 303 and second.status_code == 400
+
+
+def test_pending_overflow_evicts_oldest(client: TestClient) -> None:
+    oldest = _pending_req(client)
+    for _ in range(25):
+        newest = _pending_req(client)
+    assert client.get("/login", params={"req": oldest}).status_code == 400
+    assert client.get("/login", params={"req": newest}).status_code == 200
+
+
+def test_login_body_limit_and_content_type(client: TestClient) -> None:
+    req = _pending_req(client)
+    big = client.post("/login", data={"req": req, "passphrase": "x" * 5000, "action": "allow"})
+    assert big.status_code == 413
+
+    def chunks():
+        yield b"req=" + req.encode() + b"&passphrase="
+        for _ in range(100):
+            yield b"y" * 100
+
+    streamed = client.post("/login", content=chunks(), headers={"Content-Type": "application/x-www-form-urlencoded"})
+    assert streamed.status_code == 413
+    multipart = client.post("/login", files={"req": (None, req)})
+    assert multipart.status_code == 413
+
+
+def test_code_reuse_revokes_issued_tokens(client: TestClient) -> None:
+    tokens = get_tokens(client)
+    assert rpc(client, tokens["access_token"], "tools/list")[0] != 401
+    r = client.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": tokens["_code"],
+            "redirect_uri": CALLBACK,
+            "code_verifier": tokens["_verifier"],
+            "client_id": CLIENT_ID,
+            "client_secret": CLIENT_SECRET,
+        },
+    )
+    assert r.status_code == 400
+    assert rpc(client, tokens["access_token"], "tools/list")[0] == 401
+
+
+def test_refresh_chain_has_absolute_lifetime(client: TestClient, cfg: Config) -> None:
+    import json as _json
+
+    tokens = get_tokens(client)
+    path = cfg.state_dir / "state.json"
+    # Состояние читается при запуске; здесь проверяем запись срока цепочки в файле.
+    data = _json.loads(path.read_text())
+    rec = next(iter(data["refresh"].values()))
+    assert rec["family_expires"] - rec["expires_at"] >= 0
+    assert rec["family_expires"] <= rec["expires_at"] + 90 * 24 * 3600
+    assert tokens["refresh_token"]

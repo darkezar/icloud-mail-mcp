@@ -19,7 +19,7 @@ import secrets
 import time
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from mcp.server.auth.provider import (
     AccessToken,
@@ -115,6 +115,8 @@ LOGIN_MAX_FAILURES = 5
 _PENDING_TTL = 10 * 60
 _CODE_TTL = 5 * 60
 _MAX_PENDING = 20
+# Цепочка токенов живёт не дольше 90 дней от входа, как бы часто её ни обновляли.
+FAMILY_MAX_AGE = 90 * 24 * 3600
 
 
 class OwnerOAuthProvider:
@@ -125,6 +127,11 @@ class OwnerOAuthProvider:
         self.store = store
         self._pending: dict[str, _Pending] = {}
         self._codes: dict[str, AuthorizationCode] = {}
+        self._used_codes: dict[str, str] = {}
+        self._used_codes_at: dict[str, float] = {}
+        # Один вход за раз: проверка блокировки, scrypt и запись неудачи идут под замком,
+        # иначе параллельные запросы обходят лимит попыток и съедают память (scrypt — 32 МБ).
+        self.login_lock = asyncio.Lock()
 
     # -- клиент --
 
@@ -158,8 +165,9 @@ class OwnerOAuthProvider:
             raise AuthorizeError("invalid_target", "этот сервер выдаёт токены только для своего адреса")
         now = time.time()
         self._pending = {k: v for k, v in self._pending.items() if now - v.created < _PENDING_TTL}
-        if len(self._pending) >= _MAX_PENDING:
-            raise AuthorizeError("temporarily_unavailable", "слишком много незавершённых входов")
+        while len(self._pending) >= _MAX_PENDING:
+            # Вытесняем самое старое ожидание: посторонний не должен закрывать вход владельцу.
+            del self._pending[min(self._pending, key=lambda k: self._pending[k].created)]
         request_id = secrets.token_urlsafe(32)
         self._pending[request_id] = _Pending(client.client_id, params, now)
         return f"{self.cfg.public_url}/login?req={request_id}"
@@ -170,8 +178,10 @@ class OwnerOAuthProvider:
             return None
         return item
 
-    def approve(self, request_id: str) -> str:
-        item = self._pending.pop(request_id)
+    def approve(self, request_id: str) -> str | None:
+        item = self._pending.pop(request_id, None)
+        if item is None:
+            return None
         code = secrets.token_urlsafe(32)
         self._codes = {k: v for k, v in self._codes.items() if v.expires_at > time.time()}
         self._codes[code] = AuthorizationCode(
@@ -187,15 +197,22 @@ class OwnerOAuthProvider:
         )
         return construct_redirect_uri(str(item.params.redirect_uri), code=code, state=item.params.state)
 
-    def deny(self, request_id: str) -> str:
-        item = self._pending.pop(request_id)
+    def deny(self, request_id: str) -> str | None:
+        item = self._pending.pop(request_id, None)
+        if item is None:
+            return None
         return construct_redirect_uri(str(item.params.redirect_uri), error="access_denied", state=item.params.state)
 
     async def load_authorization_code(
         self, client: OAuthClientInformationFull, authorization_code: str
     ) -> AuthorizationCode | None:
         code = self._codes.get(authorization_code)
-        if code is None or code.client_id != client.client_id or code.expires_at <= time.time():
+        if code is None:
+            family = self._used_codes.get(authorization_code)
+            if family is not None:
+                self.store.update(lambda data: self._revoke_family(data, family))
+            return None
+        if code.client_id != client.client_id or code.expires_at <= time.time():
             return None
         return code
 
@@ -204,19 +221,28 @@ class OwnerOAuthProvider:
     ) -> OAuthToken:
         if self._codes.pop(authorization_code.code, None) is None:
             raise TokenError("invalid_grant", "код уже использован")
-        return self._issue(client.client_id, authorization_code.scopes, family=secrets.token_hex(8))
+        family = secrets.token_hex(8)
+        now = time.time()
+        self._used_codes = {k: v for k, v in self._used_codes.items() if self._used_codes_at.get(k, 0) > now - 3600}
+        self._used_codes_at = {k: v for k, v in self._used_codes_at.items() if k in self._used_codes}
+        self._used_codes[authorization_code.code] = family
+        self._used_codes_at[authorization_code.code] = now
+        return self._issue(
+            client.client_id, authorization_code.scopes, family=family, family_expires=int(now) + FAMILY_MAX_AGE
+        )
 
     # -- токены --
 
-    def _issue(self, client_id: str, scopes: list[str], family: str) -> OAuthToken:
+    def _issue(self, client_id: str, scopes: list[str], family: str, family_expires: int) -> OAuthToken:
         access = secrets.token_urlsafe(32)
         refresh = secrets.token_urlsafe(32)
         now = int(time.time())
-        record = {"client_id": client_id, "scopes": scopes, "family": family}
+        record = {"client_id": client_id, "scopes": scopes, "family": family, "family_expires": family_expires}
+        refresh_expires = min(now + self.cfg.refresh_token_ttl, family_expires)
 
         def save(data: dict[str, Any]) -> None:
             data["access"][token_hash(access)] = {**record, "expires_at": now + self.cfg.access_token_ttl}
-            data["refresh"][token_hash(refresh)] = {**record, "expires_at": now + self.cfg.refresh_token_ttl}
+            data["refresh"][token_hash(refresh)] = {**record, "expires_at": refresh_expires}
 
         self.store.update(save)
         return OAuthToken(
@@ -266,17 +292,22 @@ class OwnerOAuthProvider:
             raise TokenError("invalid_scope", "запрошены лишние права")
         h = token_hash(refresh_token.token)
 
-        def rotate(data: dict[str, Any]) -> str | None:
+        def rotate(data: dict[str, Any]) -> dict[str, Any] | None:
             rec = data["refresh"].pop(h, None)
             if rec is None:
                 return None
             data["used_refresh"][h] = {"family": rec["family"], "expires_at": rec["expires_at"]}
-            return rec["family"]
+            return rec
 
-        family = self.store.update(rotate)
-        if family is None:
+        rec = self.store.update(rotate)
+        if rec is None or rec.get("family_expires", 0) <= time.time():
             raise TokenError("invalid_grant", "токен обновления недействителен")
-        return self._issue(client.client_id, scopes or refresh_token.scopes, family=family)
+        return self._issue(
+            client.client_id,
+            scopes or refresh_token.scopes,
+            family=rec["family"],
+            family_expires=int(rec["family_expires"]),
+        )
 
     async def load_access_token(self, token: str) -> AccessToken | None:
         h = token_hash(token)
@@ -368,6 +399,25 @@ autofocus required></label>
 <p><small>Если вы не начинали подключение коннектора, закройте страницу.</small></p>"""
 
 
+_MAX_LOGIN_BODY = 4096
+
+
+async def _read_small_form(request: Request) -> dict[str, str] | None:
+    """Тело формы не больше 4 КБ, читается потоком (chunked без Content-Length тоже ограничен)."""
+    if request.headers.get("content-type", "").split(";")[0].strip() != "application/x-www-form-urlencoded":
+        return None
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > _MAX_LOGIN_BODY:
+            return None
+    try:
+        pairs = parse_qsl(body.decode("utf-8"), keep_blank_values=True, max_num_fields=5, strict_parsing=False)
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return dict(pairs)
+
+
 def login_routes(provider: OwnerOAuthProvider) -> list[tuple[str, list[str], Any]]:
     expired = "<p>Ссылка входа устарела или уже использована. Начните подключение заново в Claude.</p>"
 
@@ -378,24 +428,36 @@ def login_routes(provider: OwnerOAuthProvider) -> list[tuple[str, list[str], Any
                 return _page(expired, 400)
             return _page(_form(provider, request_id))
 
-        if int(request.headers.get("content-length") or 0) > 4096:
-            return _page("<p>Слишком большой запрос.</p>", 413)
-        form = await request.form(max_files=0, max_fields=5)
-        request_id = str(form.get("req", ""))
+        form = await _read_small_form(request)
+        if form is None:
+            return _page("<p>Неверный или слишком большой запрос.</p>", 413)
+        request_id = form.get("req", "")
         if not provider.pending(request_id):
             return _page(expired, 400)
         if form.get("action") == "deny":
-            return RedirectResponse(provider.deny(request_id), status_code=303, headers=_SECURITY_HEADERS)
-        if provider.login_locked():
-            return _page("<p>Слишком много неудачных попыток. Попробуйте через 15 минут.</p>", 429)
-        passphrase = str(form.get("passphrase", ""))[:1024]
+            target = provider.deny(request_id)
+            if target is None:
+                return _page(expired, 400)
+            return RedirectResponse(target, status_code=303, headers=_SECURITY_HEADERS)
+        passphrase = form.get("passphrase", "")[:1024]
         stored = provider.cfg.owner_passphrase_hash().reveal()
-        ok = await asyncio.to_thread(verify_passphrase, passphrase, stored)
+        async with provider.login_lock:
+            # Всё под замком: блокировку и ожидание проверяем заново, после очереди.
+            if provider.login_locked():
+                return _page("<p>Слишком много неудачных попыток. Попробуйте через 15 минут.</p>", 429)
+            if not provider.pending(request_id):
+                return _page(expired, 400)
+            ok = await asyncio.to_thread(verify_passphrase, passphrase, stored)
+            if ok:
+                provider.clear_failures()
+                target = provider.approve(request_id)
+            else:
+                provider.record_failure()
         if not ok:
-            provider.record_failure()
             await asyncio.sleep(1.0)
             return _page(_form(provider, request_id, "Неверная парольная фраза."), 401)
-        provider.clear_failures()
-        return RedirectResponse(provider.approve(request_id), status_code=303, headers=_SECURITY_HEADERS)
+        if target is None:
+            return _page(expired, 400)
+        return RedirectResponse(target, status_code=303, headers=_SECURITY_HEADERS)
 
     return [("/login", ["GET", "POST"], login)]

@@ -251,8 +251,10 @@ def parse_full_message(raw: bytes, max_chars: int) -> dict[str, Any]:
 def reply_headers(raw_headers: bytes) -> dict[str, str]:
     """Заголовки исходного письма, нужные для ответа: Message-ID, References, тема, адресат."""
     msg = message_from_bytes(raw_headers)
-    reply_to = parse_addresses(msg.get("Reply-To")) or parse_addresses(msg.get("From"))
+    sender = parse_addresses(msg.get("From"))
+    reply_to = parse_addresses(msg.get("Reply-To")) or sender
     return {
+        "from": sender[0]["email"] if sender else "",
         "message_id": " ".join(str(msg.get("Message-ID", "")).split()),
         "references": " ".join(str(msg.get("References", "")).split()),
         "subject": decode_header_value(msg.get("Subject")),

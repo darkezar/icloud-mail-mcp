@@ -28,10 +28,11 @@ sudo ./deploy/install.sh
 ## 3. Секреты
 
 ```bash
-sudo ./deploy/set-secrets.sh
+sudo /opt/icloud-mail-mcp/app/deploy/set-secrets.sh
 ```
 
-По очереди:
+Скрипты секретов и отзыва запускаются из `/opt` — это копия, принадлежащая root. Рабочее дерево
+в `/srv/projects` доступно на запись пользователю dev. По очереди:
 
 - **пароль приложения** — вставьте его из шага 1, ввод не отображается;
 - **OAuth Client Secret** — скрипт сгенерирует и покажет его, скопируйте для шага 5;
@@ -76,14 +77,14 @@ sudo journalctl -u icloud-mail-mcp -n 20   # ждём «вход в iCloud пр�
 | Что | Как | Действие |
 |---|---|---|
 | Отключить коннектор у Claude | claude.ai → Коннекторы → коннектор → «Отключить» или «Удалить» | Claude перестаёт вызывать сервер |
-| Отозвать все токены | `sudo ./deploy/revoke.sh` | Выданные токены перестают действовать сразу |
-| Плюс сменить секрет клиента | `sudo ./deploy/revoke.sh --rotate` | Старые данные клиента больше не войдут |
+| Отозвать все токены | `sudo /opt/icloud-mail-mcp/app/deploy/revoke.sh` | Выданные токены перестают действовать сразу |
+| Плюс сменить секрет клиента | `sudo /opt/icloud-mail-mcp/app/deploy/revoke.sh --rotate` | Старые данные клиента больше не войдут |
 | Закрыть публичный адрес | `cd /srv/projects/ts-proxies && docker compose stop ts-icloud-mail` | Адрес недоступен из интернета |
 | Остановить службу | `sudo systemctl disable --now icloud-mail-mcp` | Сервер не работает |
 | Полностью закрыть доступ к почте | account.apple.com → «Пароли приложений» → удалить пароль | Пароль перестаёт работать у Apple, даже если его украли с сервера |
 
 После утечки или подозрения на неё: удалить пароль приложения у Apple, `revoke.sh --rotate`,
-сменить парольную фразу (`sudo ./deploy/set-secrets.sh passphrase`).
+сменить парольную фразу (`sudo /opt/icloud-mail-mcp/app/deploy/set-secrets.sh passphrase`).
 
 ## Обновление
 
